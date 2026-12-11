@@ -7,13 +7,9 @@
       url = "github:oxalica/rust-overlay";
       inputs.nixpkgs.follows = "nixpkgs";
     };
-    kache = {
-      url = "github:kunobi-ninja/kache";
-      inputs.nixpkgs.follows = "nixpkgs";
-    };
   };
 
-  outputs = { self, nixpkgs, rust-overlay, kache }:
+  outputs = { self, nixpkgs, rust-overlay }:
     let
       systems = [ "x86_64-linux" ];
       forAllSystems = nixpkgs.lib.genAttrs systems;
@@ -128,14 +124,11 @@
             buildInputs = runtimeLibraries;
             LD_LIBRARY_PATH = pkgs.lib.makeLibraryPath runtimeLibraries;
           };
-          kachePackage = kache.packages.${system}.kache.overrideAttrs (_: {
-            doCheck = false;
-          });
         in {
           default = pkgs.mkShell shellAttributes;
           kache = pkgs.mkShell (shellAttributes // {
-            packages = [ kachePackage ];
-            RUSTC_WRAPPER = "${kachePackage}/bin/kache";
+            packages = [ pkgs.kache ];
+            RUSTC_WRAPPER = "${pkgs.kache}/bin/kache";
           });
         });
     };
