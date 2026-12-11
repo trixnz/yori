@@ -264,8 +264,8 @@ string, for example `"primary-k primary-s"`.
 | `next_tab` | `ctrl-tab` |
 | `previous_tab` | `ctrl-shift-tab` |
 | `show_home` | `primary-shift-h` |
-| `previous_change` | `alt-up` |
-| `next_change` | `alt-down` |
+| `previous_change` | `alt-up`, `ctrl-up` |
+| `next_change` | `alt-down`, `ctrl-down` |
 | `restore_selected_lines` | `alt-enter` |
 | `focus_previous_pane` | `ctrl-h` |
 | `focus_next_pane` | `ctrl-l` |

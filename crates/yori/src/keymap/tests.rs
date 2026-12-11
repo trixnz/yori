@@ -51,6 +51,14 @@ fn missing_actions_use_defaults_and_overrides_replace_them() {
         defaults.bindings_for(action("redo")),
         vec!["primary-shift-z", "primary-y"]
     );
+    assert_eq!(
+        defaults.bindings_for(action("previous_change")),
+        vec!["alt-up", "ctrl-up"]
+    );
+    assert_eq!(
+        defaults.bindings_for(action("next_change")),
+        vec!["alt-down", "ctrl-down"]
+    );
 
     let overrides = validated(&[("save", &["primary-k", "ctrl-alt-s"])]);
     assert_eq!(

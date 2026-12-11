@@ -156,14 +156,14 @@ action_catalog!(
     (
         previous_change,
         "previous_change",
-        ["alt-up"],
+        ["alt-up", "ctrl-up"],
         Some(editor::KEY_CONTEXT),
         editor::PreviousChange
     ),
     (
         next_change,
         "next_change",
-        ["alt-down"],
+        ["alt-down", "ctrl-down"],
         Some(editor::KEY_CONTEXT),
         editor::NextChange
     ),
