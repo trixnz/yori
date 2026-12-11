@@ -85,9 +85,10 @@ fn external_changes_require_acknowledgment_before_editing_or_switching_tabs(
     cx.run_until_parked();
 
     cx.update(|window, cx| {
-        window.input("blocked", cx);
+        // Keystrokes other than the dialog's shortcuts must not reach the editor.
+        window.input("typed", cx);
         window.press("escape", cx);
-        window.input("also blocked", cx);
+        window.input("also typed", cx);
         window.press("ctrl-tab", cx);
 
         assert_eq!(workspace.read(cx).tabs.active, Some(id));
@@ -699,5 +700,59 @@ fn changed_merge_inputs_restart_explicitly_but_disappearing_inputs_keep_the_sess
         );
         select_merge_input(window, cx);
         assert_eq!(copy_active_text(window, cx), "different incoming\n");
+    });
+}
+
+#[gpui_kit::test]
+fn disk_dialog_shortcuts_reload_or_keep_the_current_document(cx: &mut TestAppContext) {
+    for (key, expected) in [
+        ("r", "external\n"),
+        ("enter", "external\n"),
+        ("k", "local\r\n"),
+    ] {
+        let (workspace, cx) = harness(cx);
+        let directory = tempfile::tempdir().unwrap();
+        let (id, local) = open_diff(&workspace, cx, directory.path());
+        cx.update(|window, cx| select_pane(window, cx, 0.75));
+
+        std::fs::write(&local, "external\n").unwrap();
+        scan(&workspace, cx);
+        cx.update(|window, cx| {
+            assert!(window.has_active_dialog(cx));
+            window.press(key, cx);
+        });
+        cx.run_until_parked();
+        cx.update(TestWindowExt::render_frame);
+        cx.run_until_parked();
+
+        cx.update(|window, cx| {
+            assert!(!window.has_active_dialog(cx), "`{key}` closes the dialog");
+            assert_eq!(
+                editor(&workspace, id, cx)
+                    .read(cx)
+                    .current_checkpoint()
+                    .text,
+                expected,
+                "`{key}` chooses its decision"
+            );
+        });
+    }
+}
+
+#[gpui_kit::test]
+fn enter_does_not_acknowledge_a_missing_file(cx: &mut TestAppContext) {
+    let (workspace, cx) = harness(cx);
+    let directory = tempfile::tempdir().unwrap();
+    let (_, local) = open_diff(&workspace, cx, directory.path());
+    cx.update(|window, cx| select_pane(window, cx, 0.75));
+
+    std::fs::remove_file(&local).unwrap();
+    scan(&workspace, cx);
+    cx.update(|window, cx| window.press("enter", cx));
+    cx.run_until_parked();
+
+    cx.update(|window, cx| {
+        assert!(window.has_active_dialog(cx));
+        assert!(window.try_find("reload-disk").is_none());
     });
 }

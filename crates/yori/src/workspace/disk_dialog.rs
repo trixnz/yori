@@ -2,15 +2,16 @@
 
 use std::{cell::RefCell, path::PathBuf, rc::Rc};
 
-use gpui_kit::component::{
-    WindowExt,
-    button::{Button, ButtonVariants},
-    dialog::DialogFooter,
-    notification::Notification,
+use gpui_kit::component::{WindowExt, dialog::DialogFooter, notification::Notification};
+use gpui_kit::{
+    Context, InteractiveElement, ParentElement, TestSupportExt, WeakEntity, Window, div,
 };
-use gpui_kit::{Context, ParentElement, Window};
 
-use super::{Workspace, files::Role};
+use super::{
+    Workspace,
+    decision_dialog::{Decision, DecisionShortcut},
+    files::Role,
+};
 use crate::{comparison::Comparison, storage::Snapshot};
 
 #[derive(Clone)]
@@ -21,6 +22,95 @@ pub(super) struct DiskNotice {
     observed: Result<Snapshot, String>,
     reloadable: bool,
     merging: bool,
+}
+
+impl DiskNotice {
+    /// A missing file offers nothing to reload until it returns.
+    fn offers_reload(&self) -> bool {
+        self.reloadable && !matches!(self.observed, Ok(Snapshot::Missing))
+    }
+
+    fn title(&self) -> String {
+        format!("{} changed on disk", self.role.label())
+    }
+
+    fn detail(&self) -> String {
+        let change = match &self.observed {
+            Ok(Snapshot::Missing) => "The file is currently missing from disk. \
+                Its editor contents are still available."
+                .to_owned(),
+            Ok(_) => "The file has changed outside this comparison.".to_owned(),
+            Err(error) => format!("The disk version cannot currently be read: {error}"),
+        };
+        let policy = if !self.reloadable {
+            "The save destination will not be reloaded into this document. \
+             Keeping it does not authorize overwriting the disk version."
+        } else if !self.offers_reload() {
+            "Keep the current document to continue. If the file returns, \
+             this dialog will offer reloading it."
+        } else if self.merging {
+            "Restart the merge from disk or keep the current session. Restarting discards \
+             its edits and resolution decisions after confirmation."
+        } else {
+            "Reload from disk or keep the current document."
+        };
+
+        format!("{}\n\n{change}\n\n{policy}", self.path.display())
+    }
+}
+
+fn keep_decision(view: &WeakEntity<Workspace>, notice: &DiskNotice) -> Decision {
+    let view = view.clone();
+    let notice = notice.clone();
+
+    Decision::new(
+        "keep-current",
+        "Keep current",
+        DecisionShortcut::Mnemonic('k'),
+    )
+    .on_activate(move |_, cx| {
+        let _ = view.update(cx, |this, cx| {
+            if let Some(comparison) = this
+                .tabs
+                .entries
+                .iter_mut()
+                .find(|tab| tab.id == notice.tab)
+                .and_then(|tab| tab.content.comparison_mut())
+            {
+                comparison
+                    .files
+                    .dismiss(notice.role, &notice.path, notice.observed.clone());
+            }
+
+            cx.notify();
+        });
+    })
+}
+
+fn reload_decision(view: &WeakEntity<Workspace>, notice: &DiskNotice) -> Option<Decision> {
+    if !notice.offers_reload() {
+        return None;
+    }
+
+    let view = view.clone();
+    let notice = notice.clone();
+    let label = if notice.merging {
+        "Restart merge"
+    } else {
+        "Reload"
+    };
+
+    let decision = Decision::new("reload-disk", label, DecisionShortcut::Mnemonic('r'))
+        .primary()
+        .on_activate(move |window, cx| {
+            let _ = view.update(cx, |this, cx| {
+                // Don't acknowledge before reload succeeds. Cancelling
+                // discard confirmation returns to the original fence.
+                this.request_reload(notice.tab, notice.role, window, cx);
+            });
+        });
+
+    Some(decision)
 }
 
 impl Workspace {
@@ -117,6 +207,8 @@ impl Workspace {
 
         self.activate(notice.tab, window, cx);
         let view = cx.weak_entity();
+        let focus = cx.focus_handle();
+        let render_focus = focus.clone();
         let notice = Rc::new(RefCell::new(notice));
         self.disk_notice = Rc::downgrade(&notice);
 
@@ -125,91 +217,55 @@ impl Workspace {
             // Reading the workspace entity here would reenter its own update.
             let notice = notice.borrow().clone();
 
-            let title = format!("{} changed on disk", notice.role.label());
-            let change = match &notice.observed {
-                Ok(Snapshot::Missing) => "The file is currently missing from disk. \
-                    Its editor contents are still available."
-                    .to_owned(),
-                Ok(_) => "The file has changed outside this comparison.".to_owned(),
-                Err(error) => format!("The disk version cannot currently be read: {error}"),
-            };
-            let reloadable = notice.reloadable && !matches!(notice.observed, Ok(Snapshot::Missing));
-            let policy = if !notice.reloadable {
-                "The save destination will not be reloaded into this document. \
-                 Keeping it does not authorize overwriting the disk version."
-            } else if !reloadable {
-                "Keep the current document to continue. If the file returns, \
-                 this dialog will offer reloading it."
-            } else if notice.merging {
-                "Restart the merge from disk or keep the current session. Restarting discards \
-                 its edits and resolution decisions after confirmation."
-            } else {
-                "Reload from disk or keep the current document."
-            };
-            let detail = format!("{}\n\n{change}\n\n{policy}", notice.path.display());
+            let keep = keep_decision(&view, &notice);
+            let reload = reload_decision(&view, &notice);
 
-            let keep_view = view.clone();
-            let kept = notice.clone();
-            let footer = DialogFooter::new()
-                .child(Button::new("keep-current").label("Keep current").on_click(
-                    move |_, window, cx| {
-                        let view = keep_view.clone();
-                        let notice = kept.clone();
-                        window.defer(cx, move |window, cx| {
-                            window.close_dialog(cx);
-                            let _ = view.update(cx, |this, cx| {
-                                if let Some(comparison) = this
-                                    .tabs
-                                    .entries
-                                    .iter_mut()
-                                    .find(|tab| tab.id == notice.tab)
-                                    .and_then(|tab| tab.content.comparison_mut())
-                                {
-                                    comparison.files.dismiss(
-                                        notice.role,
-                                        &notice.path,
-                                        notice.observed,
-                                    );
-                                }
+            let keyed_keep = keep.clone();
+            let keyed_reload = reload.clone();
+            let footer = div()
+                .id("disk-dialog-shortcuts")
+                .test_support()
+                .track_focus(&render_focus)
+                .on_key_down(move |event, window, cx| {
+                    // Enter defaults to reloading. Escape stays inert: this
+                    // fence needs an explicit choice.
+                    let keystroke = &event.keystroke;
+                    let confirms = !keystroke.modifiers.modified() && keystroke.key == "enter";
+                    let decision = [Some(&keyed_keep), keyed_reload.as_ref()]
+                        .into_iter()
+                        .flatten()
+                        .find(|decision| decision.matches(keystroke))
+                        .or_else(|| keyed_reload.as_ref().filter(|_| confirms));
+                    let Some(decision) = decision else {
+                        return;
+                    };
 
-                                cx.notify();
-                            });
-                        });
-                    },
-                ))
-                .children(reloadable.then(|| {
-                    let view = view.clone();
-                    let notice = notice.clone();
-                    Button::new("reload-disk")
-                        .label(if notice.merging {
-                            "Restart merge"
-                        } else {
-                            "Reload"
-                        })
-                        .primary()
-                        .on_click(move |_, window, cx| {
-                            let view = view.clone();
-                            let notice = notice.clone();
-                            window.defer(cx, move |window, cx| {
-                                window.close_dialog(cx);
-                                let _ = view.update(cx, |this, cx| {
-                                    // Don't acknowledge before reload succeeds. Cancelling
-                                    // discard confirmation returns to the original fence.
-                                    this.request_reload(notice.tab, notice.role, window, cx);
-                                });
-                            });
-                        })
-                }));
+                    window.prevent_default();
+                    cx.stop_propagation();
+                    decision.activate(window, cx);
+                })
+                .child(
+                    DialogFooter::new()
+                        .child(keep.button())
+                        .children(reload.as_ref().map(Decision::button)),
+                );
 
             dialog
-                .title(title.clone())
-                .child(detail.clone())
+                .title(notice.title())
+                .child(notice.detail())
                 .footer(footer)
                 .overlay_closable(false)
                 .close_button(false)
                 .keyboard(false)
                 .on_cancel(|_, _, _| false)
                 .on_ok(|_, _, _| false)
+        });
+
+        let modal_focus = window.focused(cx);
+        window.defer(cx, move |window, cx| {
+            if modal_focus.is_some_and(|focus| focus.is_focused(window)) {
+                focus.focus(window, cx);
+            }
         });
     }
 }

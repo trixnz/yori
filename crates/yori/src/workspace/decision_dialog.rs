@@ -82,7 +82,11 @@ impl Decision {
         self
     }
 
-    fn activate(&self, window: &mut Window, cx: &mut App) {
+    pub(super) fn matches(&self, keystroke: &Keystroke) -> bool {
+        self.shortcut.matches(keystroke)
+    }
+
+    pub(super) fn activate(&self, window: &mut Window, cx: &mut App) {
         if self.disabled {
             return;
         }
@@ -91,7 +95,7 @@ impl Decision {
         (self.on_activate)(window, cx);
     }
 
-    fn button(&self) -> Button {
+    pub(super) fn button(&self) -> Button {
         let decision = self.clone();
         let button = Button::new(self.id)
             .accessibility_label(self.label.clone())
