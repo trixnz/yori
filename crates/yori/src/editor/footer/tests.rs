@@ -27,12 +27,10 @@ fn assert_matches_fresh_highlighting(pane: &PaneDocument) {
         .as_ref()
         .unwrap()
         .styles(&range, theme.as_ref());
-    let actual = pane
-        .highlighter
-        .as_ref()
-        .unwrap()
-        .styles(&range, theme.as_ref());
+    let highlighter = pane.highlighter.as_ref().unwrap();
+    let actual = highlighter.styles(&range, theme.as_ref());
 
+    assert_eq!(highlighter.text().to_string(), pane.document.text());
     assert!(
         !expected.is_empty(),
         "{} grammar must produce syntax styles",
@@ -47,7 +45,7 @@ fn assert_matches_fresh_highlighting(pane: &PaneDocument) {
 }
 
 #[test]
-fn cpp_highlighting_composes_c_and_cpp_queries() {
+fn cpp_highlighting_covers_preprocessor_directives_and_classes() {
     let source = "#include \"file.hpp\"\nclass Widget {};\n";
     let pane = pane("main.cpp", source);
     let theme = HighlightTheme::default_dark();
@@ -68,20 +66,21 @@ fn cpp_highlighting_composes_c_and_cpp_queries() {
 
     assert!(
         is_styled("#include"),
-        "C query did not style the include directive: {styles:?}"
+        "missing include directive style: {styles:?}"
     );
     assert!(
         is_styled("\"file.hpp\""),
-        "C query did not style the include path: {styles:?}"
+        "missing include path style: {styles:?}"
     );
     assert!(
         is_styled("class"),
-        "C++ query did not style the class keyword: {styles:?}"
+        "missing class keyword style: {styles:?}"
     );
 }
 
 #[test]
-fn all_four_grammars_track_edits_and_undo_without_changing_source_fidelity() {
+fn all_four_grammars_track_multiline_edits_undo_and_redo() {
+    let replacement = "7 /* 界\r\nchanged */";
     let sources = [
         (
             "main.go",
@@ -117,16 +116,13 @@ fn all_four_grammars_track_edits_and_undo_without_changing_source_fidelity() {
                 &mut pane.document,
                 selection,
                 selection.range(),
-                "7 /* changed */",
+                replacement,
             )
             .unwrap();
         pane.refresh_after_edit(&edit);
 
         assert_matches_fresh_highlighting(&pane);
-        assert_eq!(
-            pane.document.text(),
-            source.replacen("42", "7 /* changed */", 1)
-        );
+        assert_eq!(pane.document.text(), source.replacen("42", replacement, 1));
 
         let undo = history
             .undo(&mut pane.document, edit.selection)
@@ -135,6 +131,14 @@ fn all_four_grammars_track_edits_and_undo_without_changing_source_fidelity() {
         pane.refresh_after_edit(&undo);
 
         assert_eq!(pane.document.text(), source);
+        assert_matches_fresh_highlighting(&pane);
+
+        let redo = history
+            .redo(&mut pane.document, undo.selection)
+            .unwrap()
+            .unwrap();
+        pane.refresh_after_edit(&redo);
+
         assert_matches_fresh_highlighting(&pane);
     }
 }

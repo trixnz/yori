@@ -13,13 +13,14 @@ mod storage;
 mod window_placement;
 mod workspace;
 use comparison::Comparison;
+use gpui_kit::assets::Assets;
 use gpui_kit::component::{WindowExt, notification::Notification};
 use gpui_kit::{AppContext, AssetSource, SharedString, WindowBounds, WindowOptions};
 use invocation::InvocationRequest;
 use std::{borrow::Cow, env, path::PathBuf, process};
 use workspace::Workspace;
 
-gpui_kit::assets::icon_assets!(WorkspaceIconAssets, [GitMerge, GitPullRequest, RefreshCw]);
+gpui_kit::assets::icon_assets!(WorkspaceIconAssets, [GitMerge, GitPullRequest]);
 
 #[cfg(target_os = "linux")]
 const APP_ID: &str = "io.github.trixnz.yori";
@@ -30,17 +31,7 @@ const APP_ICON: &[u8] = include_bytes!(concat!(
     "/../../assets/platform/linux/hicolor/256x256/apps/io.github.trixnz.yori.png"
 ));
 
-struct AppAssets {
-    components: gpui_kit::assets::Assets,
-}
-
-impl Default for AppAssets {
-    fn default() -> Self {
-        Self {
-            components: gpui_kit::assets::Assets::new(""),
-        }
-    }
-}
+struct AppAssets;
 
 impl AssetSource for AppAssets {
     fn load(&self, path: &str) -> gpui_kit::Result<Option<Cow<'static, [u8]>>> {
@@ -48,11 +39,11 @@ impl AssetSource for AppAssets {
             return Ok(Some(bytes));
         }
 
-        self.components.load(path)
+        Assets.load(path)
     }
 
     fn list(&self, path: &str) -> gpui_kit::Result<Vec<SharedString>> {
-        let mut paths = self.components.list(path)?;
+        let mut paths = Assets.list(path)?;
         paths.extend(WorkspaceIconAssets.list(path)?);
         paths.sort();
         paths.dedup();
@@ -201,7 +192,7 @@ fn main() {
     };
 
     gpui_kit::application()
-        .with_assets(AppAssets::default())
+        .with_assets(AppAssets)
         .run(move |cx| {
             gpui_kit::init(cx);
             appearance::init(cx);
@@ -226,6 +217,7 @@ fn main() {
                             cx.new(|cx| Workspace::new(window, cx))
                         })
                     })
+                    .await
                     .expect("failed to open yori window");
 
                 report_startup_diagnostic(window, cx);

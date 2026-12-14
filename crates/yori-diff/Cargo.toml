@@ -12,5 +12,5 @@ workspace = true
 
 [dependencies]
 yori-document = { path = "../yori-document" }
-similar = "=3.2.1"
-unicode-segmentation = "=1.13.3"
+similar = "=3.3.0"
+unicode-segmentation = "=1.14.0"

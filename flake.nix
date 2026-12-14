@@ -13,9 +13,15 @@
     let
       systems = [ "x86_64-linux" ];
       forAllSystems = nixpkgs.lib.genAttrs systems;
-      packageFor = system:
+      buildInputsFor = system:
         let
-          pkgs = import nixpkgs { inherit system; };
+          pkgs = import nixpkgs {
+            inherit system;
+            overlays = [ rust-overlay.overlays.default ];
+          };
+        in {
+          inherit pkgs;
+          rustToolchain = pkgs.rust-bin.fromRustupToolchainFile ./rust-toolchain.toml;
           runtimeLibraries = with pkgs; [
             fontconfig
             freetype
@@ -24,8 +30,16 @@
             wayland
             libxcb
           ];
+        };
+      packageFor = system:
+        let
+          inherit (buildInputsFor system) pkgs rustToolchain runtimeLibraries;
+          rustPlatform = pkgs.makeRustPlatform {
+            cargo = rustToolchain;
+            rustc = rustToolchain;
+          };
         in
-        pkgs.rustPlatform.buildRustPackage {
+        rustPlatform.buildRustPackage {
           pname = "yori";
           version = "0.1.0";
 
@@ -101,19 +115,7 @@
 
       devShells = forAllSystems (system:
         let
-          pkgs = import nixpkgs {
-            inherit system;
-            overlays = [ rust-overlay.overlays.default ];
-          };
-          rustToolchain = pkgs.rust-bin.fromRustupToolchainFile ./rust-toolchain.toml;
-          runtimeLibraries = with pkgs; [
-            fontconfig
-            freetype
-            libxkbcommon
-            vulkan-loader
-            wayland
-            libxcb
-          ];
+          inherit (buildInputsFor system) pkgs rustToolchain runtimeLibraries;
           shellAttributes = {
             nativeBuildInputs = with pkgs; [
               rustToolchain

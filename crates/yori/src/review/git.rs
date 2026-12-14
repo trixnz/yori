@@ -634,7 +634,9 @@ fn worktree_snapshot(
             return Err(format!("cannot inspect {}: {error}", destination.display()));
         }
     };
-    let git_path = gix::path::into_bstr(path);
+
+    let git_path = gix::path::into_bstr(path)
+        .map_err(|error| format!("cannot encode Git path {}: {error}", path.display()))?;
     let index_entry = index.entry_by_path(git_path.as_ref());
     let is_submodule = baseline
         .is_some_and(|snapshot| matches!(snapshot, Snapshot::Submodule { .. }))
@@ -936,7 +938,7 @@ fn snapshot_file(
 }
 
 fn git_path(path: &BStr) -> Result<PathBuf, String> {
-    gix::path::try_from_bstr(path)
+    gix::path::from_bstr(path)
         .map(std::borrow::Cow::into_owned)
         .map_err(|error| format!("Git path is not valid on this platform: {error}"))
 }
@@ -1065,16 +1067,21 @@ mod tests {
         }
 
         fn write_index_from_head(&self) {
-            self.repository
-                .index_from_tree(&self.tree)
-                .unwrap()
-                .write(gix::index::write::Options::default())
-                .unwrap();
+            write_index(self.repository.index_from_tree(&self.tree).unwrap());
         }
 
         fn discovered(&self) -> GitRepository {
             GitRepository::discover(&self.root).unwrap()
         }
+    }
+
+    fn write_index(mut index: gix::index::File) {
+        index
+            .write(
+                gix::index::write::Options::default(),
+                gix_fs::SharedPermissions::Umask,
+            )
+            .unwrap();
     }
 
     #[derive(Clone)]
@@ -1217,7 +1224,7 @@ mod tests {
             b"new-name.txt".as_bstr(),
         );
         index.sort_entries();
-        index.write(gix::index::write::Options::default()).unwrap();
+        write_index(index);
         fs::write(fixture.root.join("mixed.txt"), "final unstaged\n").unwrap();
 
         let manifest = load(&fixture.discovered().working_source());
@@ -1306,7 +1313,7 @@ mod tests {
             .write_blob(b"staged-target")
             .unwrap()
             .detach();
-        index.write(gix::index::write::Options::default()).unwrap();
+        write_index(index);
 
         let manifest = load(&fixture.discovered().working_source());
 
@@ -1437,7 +1444,7 @@ mod tests {
             )
             .unwrap()
             .id = index_id;
-        index.write(gix::index::write::Options::default()).unwrap();
+        write_index(index);
         fs::create_dir(fixture.root.join("vendor")).unwrap();
 
         let manifest = load(&fixture.discovered().working_source());
@@ -1574,7 +1581,7 @@ mod tests {
         }
 
         index.sort_entries();
-        index.write(gix::index::write::Options::default()).unwrap();
+        write_index(index);
     }
 
     fn mergeable(file: &ReviewFile) -> [&[u8]; 3] {
