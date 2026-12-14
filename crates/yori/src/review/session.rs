@@ -162,15 +162,12 @@ fn common_directory<'a>(paths: impl IntoIterator<Item = &'a Path>) -> Option<Pat
     let mut shared: Option<Vec<OsString>> = None;
 
     for path in paths {
-        let parent = path
-            .parent()
-            .map(|parent| {
-                parent
-                    .components()
-                    .map(|component| component.as_os_str().to_owned())
-                    .collect::<Vec<_>>()
-            })
-            .unwrap_or_default();
+        let parent = path.parent().map_or_default(|parent| {
+            parent
+                .components()
+                .map(|component| component.as_os_str().to_owned())
+                .collect::<Vec<_>>()
+        });
 
         shared = Some(match shared {
             None => parent,

@@ -221,8 +221,7 @@ pub(super) fn compose(
             let mut style = syntax
                 .iter()
                 .find(|(span, _)| span.start <= range.start && span.end >= range.end)
-                .map(|(_, style)| *style)
-                .unwrap_or_default();
+                .map_or_default(|(_, style)| *style);
             let touches = |span: &Range<usize>| span.start < range.end && span.end > range.start;
 
             if overlays.changed.iter().any(touches) {

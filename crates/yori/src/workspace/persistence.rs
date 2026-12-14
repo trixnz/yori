@@ -609,8 +609,7 @@ impl Workspace {
             let waiters = tab
                 .content
                 .comparison_mut()
-                .map(|comparison| std::mem::take(&mut comparison.waiters))
-                .unwrap_or_default();
+                .map_or_default(|comparison| std::mem::take(&mut comparison.waiters));
 
             tab.content = OpenTab::Comparison(super::ComparisonTab {
                 editor,
