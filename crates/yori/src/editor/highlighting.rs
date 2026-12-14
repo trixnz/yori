@@ -1,39 +1,18 @@
-//! Own syntax-query composition and paint-layer projection.
+//! Project syntax highlights onto visible display lines.
 
-use gpui_kit::component::highlighter::{HighlightTheme, LanguageRegistry, SyntaxHighlighter};
+use gpui_kit::component::highlighter::{HighlightTheme, SyntaxHighlighter};
 use gpui_kit::{HighlightStyle, Hsla, UnderlineStyle, px};
 use std::{
     collections::BTreeMap,
     ops::{Range, RangeInclusive},
     rc::Rc,
-    sync::{Arc, OnceLock},
+    sync::Arc,
 };
-use yori::{display::DisplayLine, document_info::Language};
+use yori::display::DisplayLine;
 use yori_document::Document;
 
-const CPP_GRAMMAR: &str = "yori-cpp";
 const MAX_CACHED_LINES: usize = 512;
 const CACHE_RADIUS: usize = MAX_CACHED_LINES / 2;
-static REGISTERED_CPP_GRAMMAR: OnceLock<&'static str> = OnceLock::new();
-
-pub(super) fn grammar_for(language: Language) -> Option<&'static str> {
-    if language != Language::Cpp {
-        return language.grammar();
-    }
-
-    Some(REGISTERED_CPP_GRAMMAR.get_or_init(|| {
-        let registry = LanguageRegistry::singleton();
-        let (Some(c), Some(mut cpp)) = (registry.language("c"), registry.language("cpp")) else {
-            return "cpp";
-        };
-
-        cpp.name = CPP_GRAMMAR.into();
-        cpp.highlights = format!("{}\n{}", c.highlights, cpp.highlights).into();
-        registry.register(CPP_GRAMMAR, &cpp);
-
-        CPP_GRAMMAR
-    }))
-}
 
 type LineStyles = Rc<[(Range<usize>, HighlightStyle)]>;
 

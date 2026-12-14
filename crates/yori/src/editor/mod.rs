@@ -26,7 +26,11 @@ mod wrapping;
 use crate::appearance;
 use yori_document::editing::{EditHistory, EditOutcome, Motion};
 
-use gpui_kit::component::{ActiveTheme, ElementExt, highlighter::SyntaxHighlighter};
+use gpui_kit::component::{
+    ActiveTheme, ElementExt,
+    highlighter::SyntaxHighlighter,
+    input::{Rope, RopeExt},
+};
 use gpui_kit::{
     App, Bounds, ClipboardItem, Context, ElementInputHandler, EntityInputHandler, FocusHandle,
     Focusable, Font, HighlightStyle, InteractiveElement, IntoElement, KeyBinding, MouseButton,
@@ -34,7 +38,6 @@ use gpui_kit::{
     SharedString, Styled, StyledText, TestSupportExt, TextRun, UTF16Selection, Window, canvas,
     container_query, div, point, px,
 };
-use ropey::Rope;
 use yori::{
     display::{DisplayLine, max_display_columns, source_offset_at},
     document_info::{Language, LineEndings},
@@ -205,7 +208,10 @@ impl PaneDocument {
     #[cfg(test)]
     fn new_highlighted(path: PathBuf, document: Document) -> Self {
         let mut pane = Self::new(path, document);
-        pane.highlighter = Self::highlighter_for(pane.language(), &pane.document);
+        pane.highlighter = pane
+            .language()
+            .grammar()
+            .map(|grammar| Self::highlighter_for(grammar, pane.document.text()));
 
         pane
     }
@@ -215,13 +221,11 @@ impl PaneDocument {
             .unwrap_or_else(|| Language::detect(&self.path))
     }
 
-    #[cfg(test)]
-    fn highlighter_for(language: Language, document: &Document) -> Option<SyntaxHighlighter> {
-        let grammar = highlighting::grammar_for(language)?;
+    fn highlighter_for(grammar: &str, text: &str) -> SyntaxHighlighter {
         let mut highlighter = SyntaxHighlighter::new(grammar);
-        highlighter.update(None, &Rope::from(document.text()), None);
+        highlighter.update(None, &Rope::from(text), None);
 
-        Some(highlighter)
+        highlighter
     }
 
     fn change_language(&mut self, language: Option<Language>) -> bool {
@@ -239,8 +243,10 @@ impl PaneDocument {
 
     #[cfg(test)]
     fn set_language(&mut self, language: Option<Language>) {
-        if self.change_language(language) {
-            self.highlighter = Self::highlighter_for(self.language(), &self.document);
+        if self.change_language(language)
+            && let Some(grammar) = self.language().grammar()
+        {
+            self.highlighter = Some(Self::highlighter_for(grammar, self.document.text()));
         }
     }
 
@@ -250,16 +256,15 @@ impl PaneDocument {
         self.line_endings = LineEndings::from_document(&self.document);
 
         if let Some(highlighter) = &mut self.highlighter {
-            let next = Rope::from(self.document.text());
-            let position = |rope: &Rope, offset| {
-                let row = rope.byte_to_line_idx(offset, ropey::LineType::LF);
-                tree_sitter::Point::new(
-                    row,
-                    offset - rope.line_to_byte_idx(row, ropey::LineType::LF),
-                )
-            };
-
             let new_end = edit.replaced.start + edit.inserted_len;
+            let inserted = &self.document.text()[edit.replaced.start..new_end];
+            let mut next = highlighter.text().clone();
+            next.replace(edit.replaced.clone(), inserted);
+
+            let position = |rope: &Rope, offset| {
+                let point = rope.offset_to_point(offset);
+                tree_sitter::Point::new(point.row, point.column)
+            };
             let change = tree_sitter::InputEdit {
                 start_byte: edit.replaced.start,
                 old_end_byte: edit.replaced.end,
@@ -614,13 +619,13 @@ impl AlignedEditor {
 
         let generation = pane.highlight_generation;
         let language = pane.language();
-        let Some(grammar) = highlighting::grammar_for(language) else {
+        let Some(grammar) = language.grammar() else {
             return;
         };
+
         let text = pane.document.text().to_owned();
         let build = cx.background_executor().spawn(async move {
-            let mut highlighter = SyntaxHighlighter::new(grammar);
-            highlighter.update(None, &Rope::from(text.as_str()), None);
+            let highlighter = PaneDocument::highlighter_for(grammar, &text);
 
             (text, highlighter)
         });
@@ -654,9 +659,8 @@ impl AlignedEditor {
 
     #[cfg(test)]
     pub(crate) fn highlighting_ready(&self) -> bool {
-        let ready = |pane: &PaneDocument| {
-            pane.highlighter.is_some() || highlighting::grammar_for(pane.language()).is_none()
-        };
+        let ready =
+            |pane: &PaneDocument| pane.highlighter.is_some() || pane.language().grammar().is_none();
 
         ready(&self.left) && ready(&self.right)
     }

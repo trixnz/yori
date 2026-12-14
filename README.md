@@ -93,7 +93,7 @@ extra-trusted-public-keys = trixnz-yori.cachix.org-1:v0OV3ETheOdXTYZRhtaDUeO5dEt
 
 ## Building from source
 
-Build yori with Cargo:
+Building yori requires Rust 1.100 or newer. With Cargo, run
 
 ```sh
 cargo build --release -p yori

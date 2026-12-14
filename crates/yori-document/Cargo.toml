@@ -11,4 +11,4 @@ repository.workspace = true
 workspace = true
 
 [dependencies]
-unicode-segmentation = "=1.13.3"
+unicode-segmentation = "=1.14.0"

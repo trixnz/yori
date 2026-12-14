@@ -116,13 +116,9 @@ pub(super) struct Instance {
 struct ConnectionPermit(Arc<AtomicUsize>);
 
 impl ConnectionPermit {
-    #[expect(
-        deprecated,
-        reason = "fetch_update is renamed try_update in Rust 1.99, but try_update needs 1.95 and the MSRV is 1.92"
-    )]
     fn acquire(active: Arc<AtomicUsize>) -> Option<Self> {
         active
-            .fetch_update(Ordering::AcqRel, Ordering::Acquire, |count| {
+            .try_update(Ordering::AcqRel, Ordering::Acquire, |count| {
                 (count < MAX_PENDING_CONNECTIONS).then_some(count + 1)
             })
             .ok()?;

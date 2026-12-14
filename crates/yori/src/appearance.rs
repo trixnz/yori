@@ -138,8 +138,6 @@ mod tests {
 
     #[test]
     fn every_used_icon_is_available_in_the_application_bundle() {
-        let assets = AppAssets::default();
-
         for icon in [
             IconName::ArrowUp,
             IconName::ArrowDown,
@@ -150,7 +148,7 @@ mod tests {
             IconName::Close,
         ] {
             let path = icon.path();
-            let bytes = assets.load(path.as_ref()).unwrap().unwrap();
+            let bytes = AppAssets.load(path.as_ref()).unwrap().unwrap();
 
             assert!(!bytes.is_empty(), "missing icon: {path}");
         }
@@ -161,7 +159,7 @@ mod tests {
             gpui_kit::assets::IconName::RefreshCw,
         ] {
             let path = icon.path();
-            let bytes = assets.load(path.as_ref()).unwrap().unwrap();
+            let bytes = AppAssets.load(path.as_ref()).unwrap().unwrap();
 
             assert!(!bytes.is_empty(), "missing icon: {path}");
         }
