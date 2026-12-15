@@ -387,7 +387,7 @@ mod tests {
     fn repeated_clicks_select_word_then_source_line(cx: &mut TestAppContext) {
         initialize(cx);
 
-        let text = "café_name = 42;\r\nnext";
+        let text = "A\ncafé_name = 42;\r\nnext";
         let mut editor = None;
         let (_, cx) = cx.add_window_view(|window, cx| {
             let view = cx.new(|cx| {
@@ -404,7 +404,7 @@ mod tests {
             let origin = editor.read(cx).content_bounds.get().origin;
             let position = point(
                 origin.x + px(GUTTER_WIDTH + 1.0),
-                origin.y + px(HEADER_HEIGHT + 1.0),
+                origin.y + px(HEADER_HEIGHT + LINE_HEIGHT + 1.0),
             );
 
             for (click_count, expected) in [(1, ""), (2, "café_name"), (3, "café_name = 42;\r\n")]
@@ -424,6 +424,32 @@ mod tests {
                     let selection = editor.selection.as_ref().unwrap();
                     assert_eq!(selection.side, Side::Left);
                     assert_eq!(&text[selection.range()], expected);
+
+                    let mut drag_to = |offset| {
+                        let (row, x) = editor.source_position(Side::Left, offset, window, cx);
+                        editor.mouse_move(
+                            &gpui_kit::MouseMoveEvent {
+                                position: point(
+                                    origin.x + px(GUTTER_WIDTH + x),
+                                    origin.y
+                                        + px(HEADER_HEIGHT
+                                            + display_units(row) * LINE_HEIGHT
+                                            + 1.0),
+                                ),
+                                pressed_button: Some(gpui_kit::MouseButton::Left),
+                                ..Default::default()
+                            },
+                            window,
+                            cx,
+                        );
+                        editor.selection.as_ref().unwrap().range()
+                    };
+
+                    let end = 2 + expected.len();
+                    assert_eq!(drag_to(4), 2..end.max(4));
+                    assert_eq!(drag_to(text.len()), 2..text.len());
+                    assert_eq!(drag_to(0), 0..end);
+                    assert_eq!(drag_to(3), 2..end.max(3));
                 });
             }
         });
@@ -691,6 +717,25 @@ mod tests {
 
         cx.update(|window, cx| {
             let projection = WrapProjection::build(editor.read(cx), 1);
+            let view = editor.read(cx);
+            for side in [Side::Left, Side::Right] {
+                let mut hit = |x| {
+                    view.source_location_for_x_in(
+                        side,
+                        3,
+                        crate::editor::HitX::Glyph(x),
+                        &projection,
+                        window,
+                        cx,
+                    )
+                };
+                assert_eq!(hit(0.0).glyph_offset, Some(0));
+
+                let beyond_tab = hit(1000.0);
+                assert_eq!(beyond_tab.offset, 1);
+                assert_eq!(beyond_tab.glyph_offset, None);
+            }
+
             editor.update(cx, |editor, _| {
                 editor.visual_affinity = Some(VisualAffinity {
                     projection: projection.identity(),

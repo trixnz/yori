@@ -194,6 +194,7 @@ struct VisualAffinity {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 struct SourceLocation {
+    glyph_offset: Option<usize>,
     projection: u64,
     side: Side,
     offset: usize,
@@ -453,6 +454,7 @@ pub(super) struct AlignedEditor {
     visual_affinity: Option<VisualAffinity>,
     focus: FocusHandle,
     selection: Option<Selection>,
+    expanded_drag: Option<Range<usize>>,
     vertical_scroll: f32,
     horizontal_scroll: f32,
     pending_initial_change_row: Option<usize>,
@@ -630,6 +632,7 @@ impl AlignedEditor {
             visual_affinity: None,
             focus,
             selection: None,
+            expanded_drag: None,
             vertical_scroll: 0.0,
             horizontal_scroll: 0.0,
             pending_initial_change_row: None,
@@ -969,6 +972,7 @@ impl AlignedEditor {
             return SourceLocation {
                 projection: projection.identity(),
                 side,
+                glyph_offset: None,
                 offset: self.source_offset_for(side, row, 0),
                 logical_row: row,
                 continuation: 0,
@@ -987,14 +991,17 @@ impl AlignedEditor {
             return SourceLocation {
                 projection: projection.identity(),
                 side,
-                offset: self.source_offset_for(side, row, display.text.len()),
+                glyph_offset: None,
+                offset: display.source_offset(display.text.len()),
                 logical_row: row,
                 continuation,
             };
         };
         let (HitX::Caret(x) | HitX::Glyph(x)) = hit;
-        let display_offset = if x <= 0.0 || segment.is_empty() {
-            segment.start
+        let display_offset = if segment.is_empty() {
+            None
+        } else if x <= 0.0 {
+            Some(segment.start)
         } else {
             let text = &display.text[segment.clone()];
             let run = TextRun {
@@ -1016,16 +1023,21 @@ impl AlignedEditor {
             );
 
             let index = match hit {
-                HitX::Caret(_) => shaped.closest_index_for_x(px(x)),
-                HitX::Glyph(_) => shaped.index_for_x(px(x)).unwrap_or(text.len()),
+                HitX::Caret(_) => Some(shaped.closest_index_for_x(px(x))),
+                HitX::Glyph(_) => shaped.index_for_x(px(x)),
             };
-            segment.start + index
+            index.map(|index| segment.start + index)
+        };
+        let glyph_offset = match hit {
+            HitX::Glyph(_) => display_offset.and_then(|byte| display.glyph_source_offset(byte)),
+            HitX::Caret(_) => None,
         };
 
         SourceLocation {
+            glyph_offset,
             projection: projection.identity(),
             side,
-            offset: self.source_offset_for(side, row, display_offset),
+            offset: display.source_offset(display_offset.unwrap_or(segment.end)),
             logical_row: row,
             continuation,
         }
@@ -1189,6 +1201,7 @@ impl AlignedEditor {
     }
 
     fn mouse_down(&mut self, event: &MouseDownEvent, window: &mut Window, cx: &mut Context<Self>) {
+        self.expanded_drag = None;
         let hit = self.geometry().hit(
             f32::from(event.position.x),
             f32::from(event.position.y),
@@ -1213,6 +1226,8 @@ impl AlignedEditor {
 
         self.focus.focus(window, cx);
 
+        // Retiring a composition can restore conflict rows and invalidate the projection.
+        let projection = self.wrap_projection(window, cx);
         let side = Side::from_hit(&hit);
         let select_word = event.click_count == 2 && !event.modifiers.shift && !hit.in_gutter;
         let x = if select_word {
@@ -1238,8 +1253,8 @@ impl AlignedEditor {
             anchor,
             head: offset,
         };
-        if (select_word || (event.click_count == 3 && !event.modifiers.shift))
-            && let Some(line) = self.line_for_row(side, logical_row)
+        if (location.glyph_offset.is_some() || (event.click_count == 3 && !event.modifiers.shift))
+            && let Some(line) = self.line_for_row(side, location.logical_row)
         {
             let document = &self.document(side).document;
             let source = &document.lines()[line];
@@ -1247,13 +1262,16 @@ impl AlignedEditor {
                 Some(source.full.clone())
             } else {
                 let start = source.content.start;
-                word_at(document.content(line), offset - start)
+                location
+                    .glyph_offset
+                    .and_then(|glyph| word_at(document.content(line), glyph - start))
                     .map(|range| start + range.start..start + range.end)
             };
 
             if let Some(range) = range {
                 selection.anchor = range.start;
                 selection.head = range.end;
+                self.expanded_drag = Some(range);
                 self.visual_affinity = None;
             }
         }
@@ -1275,7 +1293,15 @@ impl AlignedEditor {
             && selection.side == location.side
         {
             selection.head = location.offset;
-            self.visual_affinity = Some(location.affinity());
+            if let Some(origin) = &self.expanded_drag {
+                if location.offset < origin.start {
+                    selection.anchor = origin.end;
+                } else {
+                    selection.anchor = origin.start;
+                    selection.head = location.offset.max(origin.end);
+                }
+            }
+            self.visual_affinity = (selection.head == location.offset).then(|| location.affinity());
             self.sync_vim_selection(cx);
             self.locate_pointer_change(event.position, window, cx);
 
@@ -1689,7 +1715,15 @@ impl AlignedEditor {
             .h(px(geometry.rows_viewport_height()))
             .overflow_hidden()
             .on_mouse_down(MouseButton::Left, cx.listener(Self::mouse_down))
-            .on_mouse_move(cx.listener(Self::mouse_move));
+            .on_mouse_move(cx.listener(Self::mouse_move))
+            .on_mouse_up(
+                MouseButton::Left,
+                cx.listener(|editor, _, _, _| editor.expanded_drag = None),
+            )
+            .on_mouse_up_out(
+                MouseButton::Left,
+                cx.listener(|editor, _, _, _| editor.expanded_drag = None),
+            );
 
         for row_index in visible_rows.clone() {
             let projected = projection

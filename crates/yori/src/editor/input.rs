@@ -399,6 +399,7 @@ impl AlignedEditor {
                     };
                     if next == target {
                         break SourceLocation {
+                            glyph_offset: None,
                             projection: projection.identity(),
                             side,
                             offset: selection.head,
@@ -439,6 +440,7 @@ impl AlignedEditor {
                     });
 
                 SourceLocation {
+                    glyph_offset: None,
                     projection: projection.identity(),
                     side,
                     offset: self.source_offset_for(side, row, display_byte),
