@@ -384,6 +384,52 @@ mod tests {
     }
 
     #[gpui_kit::test]
+    fn repeated_clicks_select_word_then_source_line(cx: &mut TestAppContext) {
+        initialize(cx);
+
+        let text = "café_name = 42;\r\nnext";
+        let mut editor = None;
+        let (_, cx) = cx.add_window_view(|window, cx| {
+            let view = cx.new(|cx| {
+                AlignedEditor::new(pane("left.txt", text), pane("right.txt", text), window, cx)
+            });
+            editor = Some(view.clone());
+
+            Root::new(view, window, cx)
+        });
+        let editor = editor.unwrap();
+
+        cx.update(|window, cx| {
+            window.render_frame(cx);
+            let origin = editor.read(cx).content_bounds.get().origin;
+            let position = point(
+                origin.x + px(GUTTER_WIDTH + 1.0),
+                origin.y + px(HEADER_HEIGHT + 1.0),
+            );
+
+            for (click_count, expected) in [(1, ""), (2, "café_name"), (3, "café_name = 42;\r\n")]
+            {
+                editor.update(cx, |editor, cx| {
+                    editor.mouse_down(
+                        &gpui_kit::MouseDownEvent {
+                            button: gpui_kit::MouseButton::Left,
+                            position,
+                            click_count,
+                            ..Default::default()
+                        },
+                        window,
+                        cx,
+                    );
+
+                    let selection = editor.selection.as_ref().unwrap();
+                    assert_eq!(selection.side, Side::Left);
+                    assert_eq!(&text[selection.range()], expected);
+                });
+            }
+        });
+    }
+
+    #[gpui_kit::test]
     fn two_way_rows_use_the_tallest_wrapped_pane_without_inventing_source(cx: &mut TestAppContext) {
         initialize(cx);
 

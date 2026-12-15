@@ -416,7 +416,7 @@ impl AlignedEditor {
                         break self.source_location_for_x_in(
                             side,
                             target,
-                            preferred_x,
+                            super::HitX::Caret(preferred_x),
                             &projection,
                             window,
                             cx,
