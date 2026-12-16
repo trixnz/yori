@@ -144,6 +144,15 @@ impl DisplayLine {
         }
     }
 
+    /// Unlike a caret, every cell of an expanded tab belongs to the tab itself.
+    #[must_use]
+    pub fn glyph_source_offset(&self, display_byte: usize) -> Option<usize> {
+        let index = self
+            .spans
+            .partition_point(|(_, span)| span.end <= display_byte);
+        self.spans.get(index).map(|(source, _)| source.start)
+    }
+
     #[must_use]
     pub fn display_offset(&self, source: usize) -> usize {
         self.spans
@@ -279,6 +288,18 @@ mod tests {
             ranges,
             std::iter::once(0..display.text.len()).collect::<Vec<_>>()
         );
+    }
+
+    #[test]
+    fn expanded_tab_cells_share_a_glyph_offset_but_not_a_caret_boundary() {
+        let display = DisplayLine::from_source("\tλ", 12, 4);
+        for cell in 0..4 {
+            assert_eq!(display.glyph_source_offset(cell), Some(12));
+        }
+
+        assert_eq!(display.source_offset(3), 13);
+        assert_eq!(display.glyph_source_offset(4), Some(13));
+        assert_eq!(display.glyph_source_offset(display.text.len()), None);
     }
 
     #[test]

@@ -221,7 +221,7 @@ impl AlignedEditor {
         self.cancel_vim();
         self.vim_keybindings = enabled.into();
         if enabled && self.selection.is_none() {
-            self.selection = Some(Selection {
+            self.set_selection(Selection {
                 side: Side::Right,
                 anchor: 0,
                 head: 0,

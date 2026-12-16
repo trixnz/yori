@@ -41,7 +41,7 @@ use gpui_kit::{
 use yori::{
     display::{DisplayLine, max_display_columns, source_offset_at},
     document_info::{Language, LineEndings},
-    geometry::{EditorGeometry, display_units, horizontal_scroll_limit, whole_rows},
+    geometry::{EditorGeometry, LocalHit, display_units, horizontal_scroll_limit, whole_rows},
     navigation::ChangeNavigation,
 };
 use yori_diff::{Alignment, DiffKind, IntralineDiff};
@@ -105,6 +105,16 @@ enum Side {
 }
 
 impl Side {
+    fn from_hit(hit: &LocalHit) -> Self {
+        if hit.left_side {
+            Self::Left
+        } else if hit.incoming_side {
+            Self::Incoming
+        } else {
+            Self::Right
+        }
+    }
+
     fn pane_width(self, geometry: EditorGeometry) -> f32 {
         match self {
             Self::Left => geometry.pane_width(),
@@ -124,11 +134,56 @@ pub(crate) enum PaneFocusBoundary {
     Next,
 }
 
+#[derive(Clone, Copy)]
+enum HitX {
+    Caret(f32),
+    Glyph(f32),
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum SelectionUnit {
+    Caret,
+    Word,
+    Line,
+}
+
+impl SelectionUnit {
+    fn for_click(event: &MouseDownEvent, hit: &LocalHit) -> Self {
+        if event.modifiers.shift {
+            return Self::Caret;
+        }
+
+        match event.click_count {
+            2 if !hit.in_gutter => Self::Word,
+            3 => Self::Line,
+            _ => Self::Caret,
+        }
+    }
+}
+
+struct SelectionDrag {
+    unit: SelectionUnit,
+    origin: Range<usize>,
+}
+
+impl SelectionDrag {
+    fn caret(anchor: usize) -> Self {
+        Self {
+            unit: SelectionUnit::Caret,
+            origin: anchor..anchor,
+        }
+    }
+}
+
 #[derive(Clone, Debug)]
 struct Selection {
     side: Side,
     anchor: usize,
     head: usize,
+}
+
+fn word_at(text: &str, offset: usize) -> Option<Range<usize>> {
+    yori_document::token_ranges(text).find(|range| range.contains(&offset))
 }
 
 impl Selection {
@@ -148,6 +203,7 @@ struct VisualAffinity {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 struct SourceLocation {
+    glyph_offset: Option<usize>,
     projection: u64,
     side: Side,
     offset: usize,
@@ -407,6 +463,7 @@ pub(super) struct AlignedEditor {
     visual_affinity: Option<VisualAffinity>,
     focus: FocusHandle,
     selection: Option<Selection>,
+    selection_drag: Option<SelectionDrag>,
     vertical_scroll: f32,
     horizontal_scroll: f32,
     pending_initial_change_row: Option<usize>,
@@ -530,12 +587,14 @@ impl AlignedEditor {
             focus.focus(window, cx);
         }
         cx.on_blur(&focus, window, |this, _, cx| {
+            this.selection_drag = None;
             this.cancel_vim();
             cx.notify();
         })
         .detach();
         cx.observe_window_activation(window, |this, window, cx| {
             if !window.is_window_active() {
+                this.selection_drag = None;
                 this.scrollbar_grab = None;
                 this.horizontal_scrollbar_grab = None;
                 this.hovered_connection = None;
@@ -550,7 +609,7 @@ impl AlignedEditor {
                 this.cancel_vim();
                 this.vim_keybindings = config.vim_keybindings.into();
                 if config.vim_keybindings && this.selection.is_none() {
-                    this.selection = Some(Selection {
+                    this.set_selection(Selection {
                         side: Side::Right,
                         anchor: 0,
                         head: 0,
@@ -584,6 +643,7 @@ impl AlignedEditor {
             visual_affinity: None,
             focus,
             selection: None,
+            selection_drag: None,
             vertical_scroll: 0.0,
             horizontal_scroll: 0.0,
             pending_initial_change_row: None,
@@ -778,14 +838,15 @@ impl AlignedEditor {
         let (row, x) = self.selection.as_ref().map_or((0, 0.0), |selection| {
             self.source_position_in(current, selection.head, &projection, window, cx)
         });
-        let location = self.source_location_for_x_in(target, row, x, &projection, window, cx);
+        let location =
+            self.source_location_for_x_in(target, row, HitX::Caret(x), &projection, window, cx);
 
         self.cancel_vim();
         self.finish_composition();
         self.preferred_column = None;
         self.preferred_visual_x = None;
         self.visual_affinity = Some(location.affinity());
-        self.selection = Some(Selection {
+        self.set_selection(Selection {
             side: target,
             anchor: location.offset,
             head: location.offset,
@@ -912,7 +973,7 @@ impl AlignedEditor {
         &self,
         side: Side,
         visual_row: usize,
-        x: f32,
+        hit: HitX,
         projection: &wrapping::WrapProjection,
         window: &mut Window,
         cx: &App,
@@ -922,11 +983,13 @@ impl AlignedEditor {
             return SourceLocation {
                 projection: projection.identity(),
                 side,
+                glyph_offset: None,
                 offset: self.source_offset_for(side, row, 0),
                 logical_row: row,
                 continuation: 0,
             };
         };
+
         let document = &self.document(side).document;
         let source_line = &document.lines()[line];
         let display =
@@ -940,13 +1003,18 @@ impl AlignedEditor {
             return SourceLocation {
                 projection: projection.identity(),
                 side,
-                offset: self.source_offset_for(side, row, display.text.len()),
+                glyph_offset: None,
+                offset: display.source_offset(display.text.len()),
                 logical_row: row,
                 continuation,
             };
         };
-        let display_offset = if x <= 0.0 || segment.is_empty() {
-            segment.start
+
+        let (HitX::Caret(x) | HitX::Glyph(x)) = hit;
+        let display_offset = if segment.is_empty() {
+            None
+        } else if x <= 0.0 {
+            Some(segment.start)
         } else {
             let text = &display.text[segment.clone()];
             let run = TextRun {
@@ -967,13 +1035,22 @@ impl AlignedEditor {
                 None,
             );
 
-            segment.start + shaped.closest_index_for_x(px(x))
+            let index = match hit {
+                HitX::Caret(_) => Some(shaped.closest_index_for_x(px(x))),
+                HitX::Glyph(_) => shaped.index_for_x(px(x)),
+            };
+            index.map(|index| segment.start + index)
+        };
+        let glyph_offset = match hit {
+            HitX::Glyph(_) => display_offset.and_then(|byte| display.glyph_source_offset(byte)),
+            HitX::Caret(_) => None,
         };
 
         SourceLocation {
+            glyph_offset,
             projection: projection.identity(),
             side,
-            offset: self.source_offset_for(side, row, display_offset),
+            offset: display.source_offset(display_offset.unwrap_or(segment.end)),
             logical_row: row,
             continuation,
         }
@@ -1038,28 +1115,64 @@ impl AlignedEditor {
         .with_divider_ratios(self.divider_ratios)
     }
 
+    fn pointer_hit(&self, position: gpui_kit::Point<Pixels>) -> LocalHit {
+        self.geometry().hit(
+            f32::from(position.x),
+            f32::from(position.y),
+            self.vertical_scroll,
+            self.horizontal_scroll,
+        )
+    }
+
     fn source_location_at(
         &self,
         position: gpui_kit::Point<Pixels>,
         window: &mut Window,
         cx: &App,
     ) -> SourceLocation {
-        let hit = self.geometry().hit(
-            f32::from(position.x),
-            f32::from(position.y),
-            self.vertical_scroll,
-            self.horizontal_scroll,
-        );
-        let side = if hit.left_side {
-            Side::Left
-        } else if hit.incoming_side {
-            Side::Incoming
-        } else {
-            Side::Right
-        };
-        let projection = self.wrap_projection(window, cx);
+        let hit = self.pointer_hit(position);
 
-        self.source_location_for_x_in(side, hit.row, hit.text_x, &projection, window, cx)
+        self.pointer_location(&hit, SelectionUnit::Caret, window, cx)
+    }
+
+    fn pointer_location(
+        &self,
+        hit: &LocalHit,
+        unit: SelectionUnit,
+        window: &mut Window,
+        cx: &App,
+    ) -> SourceLocation {
+        let side = Side::from_hit(hit);
+        let projection = self.wrap_projection(window, cx);
+        let x = if unit == SelectionUnit::Word && !hit.in_gutter {
+            HitX::Glyph(hit.text_x)
+        } else {
+            HitX::Caret(hit.text_x)
+        };
+
+        self.source_location_for_x_in(side, hit.row, x, &projection, window, cx)
+    }
+
+    fn selection_unit_range(
+        &self,
+        location: SourceLocation,
+        unit: SelectionUnit,
+    ) -> Option<Range<usize>> {
+        if unit == SelectionUnit::Caret {
+            return None;
+        }
+
+        let line = self.line_for_row(location.side, location.logical_row)?;
+        let document = &self.document(location.side).document;
+        let source = &document.lines()[line];
+        if unit == SelectionUnit::Line {
+            return Some(source.full.clone());
+        }
+
+        let start = source.content.start;
+        let range = word_at(document.content(line), location.glyph_offset? - start)?;
+
+        Some(start + range.start..start + range.end)
     }
 
     #[cfg(test)]
@@ -1135,13 +1248,14 @@ impl AlignedEditor {
         })
     }
 
+    // A drag only owns byte offsets for the selection that started it.
+    fn set_selection(&mut self, selection: impl Into<Option<Selection>>) {
+        self.selection_drag = None;
+        self.selection = selection.into();
+    }
+
     fn mouse_down(&mut self, event: &MouseDownEvent, window: &mut Window, cx: &mut Context<Self>) {
-        let hit = self.geometry().hit(
-            f32::from(event.position.x),
-            f32::from(event.position.y),
-            self.vertical_scroll,
-            self.horizontal_scroll,
-        );
+        let hit = self.pointer_hit(event.position);
         let projection = self.wrap_projection(window, cx);
         let (logical_row, _) = projection.visual_location(hit.row);
         if self
@@ -1150,6 +1264,12 @@ impl AlignedEditor {
             .and_then(|merge| merge.display.rows().get(logical_row))
             .is_some_and(|row| !matches!(row.kind, merge::RowKind::Aligned))
         {
+            // Merge chrome leaves the current selection intact. A drag can
+            // still extend it from its existing anchor across these rows.
+            self.selection_drag = self
+                .selection
+                .as_ref()
+                .map(|s| SelectionDrag::caret(s.anchor));
             return;
         }
 
@@ -1160,47 +1280,74 @@ impl AlignedEditor {
 
         self.focus.focus(window, cx);
 
-        let location = self.source_location_at(event.position, window, cx);
+        // Retiring a composition can restore conflict rows and invalidate the projection.
+        let unit = SelectionUnit::for_click(event, &hit);
+        let location = self.pointer_location(&hit, unit, window, cx);
         let side = location.side;
-        let offset = location.offset;
-        self.visual_affinity = Some(location.affinity());
         if side != Side::Right {
             self.cancel_vim();
         }
 
-        let anchor = self
-            .selection
-            .as_ref()
-            .filter(|selection| event.modifiers.shift && selection.side == side)
-            .map_or(offset, |selection| selection.anchor);
+        let (drag, head) = if let Some(origin) = self.selection_unit_range(location, unit) {
+            let head = origin.end;
+
+            (SelectionDrag { unit, origin }, head)
+        } else {
+            let anchor = self
+                .selection
+                .as_ref()
+                .filter(|selection| event.modifiers.shift && selection.side == side)
+                .map_or(location.offset, |selection| selection.anchor);
+
+            (SelectionDrag::caret(anchor), location.offset)
+        };
 
         self.selection = Some(Selection {
             side,
-            anchor,
-            head: offset,
+            anchor: drag.origin.start,
+            head,
         });
+        self.visual_affinity = (drag.unit == SelectionUnit::Caret).then(|| location.affinity());
+        self.selection_drag = Some(drag);
+
         self.sync_vim_selection(cx);
         self.locate_pointer_change(event.position, window, cx);
-
         cx.notify();
     }
 
     fn mouse_move(&mut self, event: &MouseMoveEvent, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(drag) = &self.selection_drag else {
+            return;
+        };
         if !event.dragging() {
             return;
         }
 
-        let location = self.source_location_at(event.position, window, cx);
-        if let Some(selection) = &mut self.selection
-            && selection.side == location.side
-        {
-            selection.head = location.offset;
-            self.visual_affinity = Some(location.affinity());
-            self.sync_vim_selection(cx);
-            self.locate_pointer_change(event.position, window, cx);
-
-            cx.notify();
+        let hit = self.pointer_hit(event.position);
+        let location = self.pointer_location(&hit, drag.unit, window, cx);
+        if location.side != self.active_side() {
+            return;
         }
+
+        let target = self
+            .selection_unit_range(location, drag.unit)
+            .unwrap_or(location.offset..location.offset);
+        let (anchor, head) = if target.start < drag.origin.start {
+            (drag.origin.end, target.start)
+        } else {
+            (drag.origin.start, target.end.max(drag.origin.end))
+        };
+
+        self.selection = Some(Selection {
+            side: location.side,
+            anchor,
+            head,
+        });
+        self.visual_affinity = (head == location.offset).then(|| location.affinity());
+
+        self.sync_vim_selection(cx);
+        self.locate_pointer_change(event.position, window, cx);
+        cx.notify();
     }
 
     fn scroll(&mut self, event: &ScrollEvent, window: &mut Window, cx: &mut Context<Self>) {
@@ -1609,7 +1756,15 @@ impl AlignedEditor {
             .h(px(geometry.rows_viewport_height()))
             .overflow_hidden()
             .on_mouse_down(MouseButton::Left, cx.listener(Self::mouse_down))
-            .on_mouse_move(cx.listener(Self::mouse_move));
+            .on_mouse_move(cx.listener(Self::mouse_move))
+            .on_mouse_up(
+                MouseButton::Left,
+                cx.listener(|editor, _, _, _| editor.selection_drag = None),
+            )
+            .on_mouse_up_out(
+                MouseButton::Left,
+                cx.listener(|editor, _, _, _| editor.selection_drag = None),
+            );
 
         for row_index in visible_rows.clone() {
             let projected = projection
@@ -1910,6 +2065,18 @@ mod tests {
     use super::*;
     use gpui_kit::{AppContext, component::highlighter::HighlightTheme};
     use yori_document::editing::TextSelection;
+
+    #[test]
+    fn word_selection_stops_at_member_access_and_keeps_identifier_graphemes() {
+        let text = "FieldSpec.OptionLocator";
+        assert_eq!(word_at(text, 8), Some(0..9));
+        assert_eq!(word_at(text, 9), Some(9..10));
+        assert_eq!(word_at(text, 10), Some(10..text.len()));
+        assert_eq!(word_at(text, text.len()), None);
+
+        let name = "cafe\u{301}_2";
+        assert_eq!(word_at(name, 3), Some(0..name.len()));
+    }
 
     fn pane(text: &str) -> PaneDocument {
         PaneDocument::new_highlighted(

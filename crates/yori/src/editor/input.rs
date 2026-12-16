@@ -362,7 +362,7 @@ impl AlignedEditor {
         };
 
         self.visual_affinity = visual_affinity;
-        self.selection = Some(Selection {
+        self.set_selection(Selection {
             side,
             anchor: next.anchor,
             head: next.head,
@@ -399,6 +399,7 @@ impl AlignedEditor {
                     };
                     if next == target {
                         break SourceLocation {
+                            glyph_offset: None,
                             projection: projection.identity(),
                             side,
                             offset: selection.head,
@@ -416,7 +417,7 @@ impl AlignedEditor {
                         break self.source_location_for_x_in(
                             side,
                             target,
-                            preferred_x,
+                            super::HitX::Caret(preferred_x),
                             &projection,
                             window,
                             cx,
@@ -439,6 +440,7 @@ impl AlignedEditor {
                     });
 
                 SourceLocation {
+                    glyph_offset: None,
                     projection: projection.identity(),
                     side,
                     offset: self.source_offset_for(side, row, display_byte),
@@ -469,7 +471,7 @@ impl AlignedEditor {
             return;
         };
 
-        self.selection = Some(Selection {
+        self.set_selection(Selection {
             side,
             anchor: 0,
             head: self.document(side).document.text().len(),

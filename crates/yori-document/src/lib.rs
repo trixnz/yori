@@ -3,6 +3,9 @@
 use std::{fmt, ops::Range, path::Path};
 
 pub mod editing;
+mod tokens;
+
+pub use tokens::token_ranges;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum LineEnding {

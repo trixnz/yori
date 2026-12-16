@@ -645,6 +645,25 @@ mod tests {
 
         cx.update(|window, cx| {
             let projection = WrapProjection::build(editor.read(cx), 1);
+            let view = editor.read(cx);
+            for side in [Side::Left, Side::Right] {
+                let mut hit = |x| {
+                    view.source_location_for_x_in(
+                        side,
+                        3,
+                        crate::editor::HitX::Glyph(x),
+                        &projection,
+                        window,
+                        cx,
+                    )
+                };
+                assert_eq!(hit(0.0).glyph_offset, Some(0));
+
+                let beyond_tab = hit(1000.0);
+                assert_eq!(beyond_tab.offset, 1);
+                assert_eq!(beyond_tab.glyph_offset, None);
+            }
+
             editor.update(cx, |editor, _| {
                 editor.visual_affinity = Some(VisualAffinity {
                     projection: projection.identity(),

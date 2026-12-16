@@ -150,7 +150,7 @@ impl AlignedEditor {
             false
         };
 
-        self.selection = Some(input_selection.clone().unwrap_or(Selection {
+        self.set_selection(input_selection.clone().unwrap_or(Selection {
             side,
             anchor: update.selection.anchor,
             head: update.selection.head,
