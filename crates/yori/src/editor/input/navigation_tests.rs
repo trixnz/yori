@@ -288,3 +288,42 @@ fn shift_click_extends_from_the_word_anchor_even_on_a_repeated_click(cx: &mut Te
         });
     }
 }
+
+#[gpui_kit::test]
+fn review_refresh_keeps_a_drag_only_while_its_source_is_unchanged(cx: &mut TestAppContext) {
+    let text = "one two three";
+    let (editor, cx) = harness(cx, text, text);
+    let start = pointer_at(&editor, Side::Right, 5, cx);
+    let end = pointer_at(&editor, Side::Right, 9, cx);
+    let refresh = |local: &str, cx: &mut VisualTestContext| {
+        let pane = |text: &str| {
+            let document = Document::from_bytes(text.as_bytes().to_vec()).unwrap();
+
+            PaneDocument::new("fixture.txt".into(), document)
+        };
+
+        cx.update(|window, cx| {
+            editor.update(cx, |view, cx| {
+                view.refresh_review_diff(pane("new baseline"), pane(local), true, true, window, cx);
+            });
+            window.render_frame(cx);
+        });
+    };
+
+    press_at(start, 2, cx);
+    refresh(text, cx);
+    cx.simulate_mouse_move(end, MouseButton::Left, Modifiers::default());
+
+    cx.update(|_, cx| {
+        let range = editor.read(cx).right_selection().unwrap().range();
+        assert_eq!(&text[range], "two three");
+    });
+
+    refresh("x", cx);
+    cx.simulate_mouse_move(start, MouseButton::Left, Modifiers::default());
+    cx.simulate_mouse_up(start, MouseButton::Left, Modifiers::default());
+
+    cx.update(|_, cx| {
+        assert_eq!(editor.read(cx).right_selection().unwrap().range(), 1..1);
+    });
+}

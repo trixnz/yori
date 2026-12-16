@@ -100,8 +100,15 @@ impl AlignedEditor {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let selection = self.selection.clone();
         let replace_local = !self.needs_save();
+        let keep_drag = self.selection_drag.is_some()
+            && match self.active_side() {
+                super::Side::Left => self.left.document.text() == left.document.text(),
+                super::Side::Right => {
+                    !replace_local || self.right.document.text() == right.document.text()
+                }
+                super::Side::Incoming => true,
+            };
 
         left.editable = false;
         left.saveable = false;
@@ -124,13 +131,14 @@ impl AlignedEditor {
             self.schedule_highlighting(super::Side::Right, window, cx);
         }
 
-        let selection = selection.map(|mut selection| {
+        if !keep_drag && let Some(mut selection) = self.selection.take() {
             let text = self.document(selection.side).document.text();
             selection.anchor = normalize_offset(text, selection.anchor);
             selection.head = normalize_offset(text, selection.head);
-            selection
-        });
-        self.set_selection(selection);
+
+            self.set_selection(selection);
+        }
+
         self.preferred_column = None;
         self.preferred_visual_x = None;
         self.hovered_connection = None;
