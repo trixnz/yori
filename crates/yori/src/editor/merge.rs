@@ -107,7 +107,7 @@ impl AlignedEditor {
             show_base: false,
         });
         editor.dirty.saved_to_disk = false;
-        editor.selection = Some(Selection {
+        editor.set_selection(Selection {
             side: Side::Right,
             anchor: offset,
             head: offset,
@@ -268,7 +268,7 @@ impl AlignedEditor {
             .expect("known conflict")
             .result
             .start;
-        self.selection = Some(Selection {
+        self.set_selection(Selection {
             side: Side::Right,
             anchor: offset,
             head: offset,

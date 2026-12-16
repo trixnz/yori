@@ -123,12 +123,14 @@ impl AlignedEditor {
         if replace_local {
             self.schedule_highlighting(super::Side::Right, window, cx);
         }
-        self.selection = selection.map(|mut selection| {
+
+        let selection = selection.map(|mut selection| {
             let text = self.document(selection.side).document.text();
             selection.anchor = normalize_offset(text, selection.anchor);
             selection.head = normalize_offset(text, selection.head);
             selection
         });
+        self.set_selection(selection);
         self.preferred_column = None;
         self.preferred_visual_x = None;
         self.hovered_connection = None;
@@ -171,7 +173,7 @@ impl AlignedEditor {
             window,
             cx,
         );
-        self.selection = None;
+        self.set_selection(None);
         self.preferred_column = None;
         self.preferred_visual_x = None;
         self.hovered_connection = None;

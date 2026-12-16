@@ -200,7 +200,7 @@ impl AlignedEditor {
         self.preferred_column = None;
         self.preferred_visual_x = None;
         self.visual_affinity = None;
-        self.selection = Some(Selection {
+        self.set_selection(Selection {
             side,
             anchor: current.start,
             head,

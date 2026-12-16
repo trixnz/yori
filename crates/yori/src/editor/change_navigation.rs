@@ -121,7 +121,7 @@ impl AlignedEditor {
         window: &mut Window,
         cx: &gpui_kit::App,
     ) {
-        self.selection = Some(Selection {
+        self.set_selection(Selection {
             side: Side::Right,
             anchor: target.right_offset,
             head: target.right_offset,

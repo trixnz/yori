@@ -362,7 +362,7 @@ impl AlignedEditor {
         };
 
         self.visual_affinity = visual_affinity;
-        self.selection = Some(Selection {
+        self.set_selection(Selection {
             side,
             anchor: next.anchor,
             head: next.head,
@@ -471,7 +471,7 @@ impl AlignedEditor {
             return;
         };
 
-        self.selection = Some(Selection {
+        self.set_selection(Selection {
             side,
             anchor: 0,
             head: self.document(side).document.text().len(),

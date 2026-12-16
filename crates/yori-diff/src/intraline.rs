@@ -2,7 +2,7 @@
 
 use similar::{Algorithm, DiffTag, TextDiff};
 use std::ops::Range;
-use unicode_segmentation::UnicodeSegmentation;
+use yori_document::token_ranges;
 
 // Keep pathological single lines from monopolizing the UI thread. The ordinary
 // line diff remains authoritative when fine-grained emphasis takes this fallback.
@@ -63,42 +63,10 @@ impl IntralineDiff {
     }
 }
 
-#[derive(Clone, Copy, PartialEq, Eq)]
-enum TokenKind {
-    Word,
-    Space,
-    Punctuation,
-}
-
 fn tokens(text: &str) -> Option<Vec<Range<usize>>> {
-    let mut result: Vec<Range<usize>> = Vec::new();
-    let mut previous = TokenKind::Punctuation;
+    let ranges: Vec<_> = token_ranges(text).take(MAX_TOKENS + 1).collect();
 
-    for (start, grapheme) in text.grapheme_indices(true) {
-        let kind = if grapheme.chars().all(char::is_whitespace) {
-            TokenKind::Space
-        } else if grapheme.chars().any(|ch| ch.is_alphanumeric() || ch == '_') {
-            TokenKind::Word
-        } else {
-            TokenKind::Punctuation
-        };
-        let end = start + grapheme.len();
-
-        if kind != TokenKind::Punctuation && kind == previous {
-            if let Some(last) = result.last_mut() {
-                last.end = end;
-            }
-        } else {
-            if result.len() == MAX_TOKENS {
-                return None;
-            }
-
-            result.push(start..end);
-        }
-        previous = kind;
-    }
-
-    Some(result)
+    (ranges.len() <= MAX_TOKENS).then_some(ranges)
 }
 
 fn push_range(output: &mut Vec<Range<usize>>, tokens: &[Range<usize>], changed: Range<usize>) {
